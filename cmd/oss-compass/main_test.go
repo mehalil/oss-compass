@@ -13,13 +13,17 @@ func TestRunWritesJSONReport(t *testing.T) {
 		t.Fatalf("run() error = %v", err)
 	}
 	var report struct {
-		Total int `json:"total"`
+		Total  int    `json:"total"`
+		Source string `json:"source"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
 		t.Fatalf("output is not valid JSON: %v", err)
 	}
 	if report.Total != 8 {
 		t.Fatalf("total checks = %d, want 8", report.Total)
+	}
+	if report.Source != "local" {
+		t.Fatalf("source = %q, want local", report.Source)
 	}
 }
 

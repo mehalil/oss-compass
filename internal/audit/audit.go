@@ -1,5 +1,5 @@
-// Package audit provides lightweight, local checks for common open-source
-// repository maintenance files and development practices.
+// Package audit provides lightweight checks for common open-source repository
+// maintenance files and development practices.
 package audit
 
 import (
@@ -23,14 +23,16 @@ type Check struct {
 // Report contains the results of an inspection. Score measures checklist
 // completeness only; it is not a security or quality score.
 type Report struct {
-	Target string  `json:"target"`
-	Score  int     `json:"score"`
-	Passed int     `json:"passed"`
-	Total  int     `json:"total"`
-	Checks []Check `json:"checks"`
+	Target        string  `json:"target"`
+	Source        string  `json:"source"`
+	DefaultBranch string  `json:"default_branch,omitempty"`
+	Score         int     `json:"score"`
+	Passed        int     `json:"passed"`
+	Total         int     `json:"total"`
+	Checks        []Check `json:"checks"`
 }
 
-// Analyze inspects target without modifying it or executing repository code.
+// Analyze inspects a local directory without modifying it or executing code.
 func Analyze(target string) (Report, error) {
 	absolute, err := filepath.Abs(target)
 	if err != nil {
@@ -45,31 +47,59 @@ func Analyze(target string) (Report, error) {
 		return Report{}, fmt.Errorf("repository path %q is not a directory", target)
 	}
 
-	testFiles, err := hasTestFiles(absolute)
+	paths := make([]string, 0, 128)
+	err = filepath.WalkDir(absolute, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			name := entry.Name()
+			if path != absolute && (name == ".git" || name == "vendor" || name == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		relative, err := filepath.Rel(absolute, path)
+		if err != nil {
+			return err
+		}
+		paths = append(paths, filepath.ToSlash(relative))
+		return nil
+	})
 	if err != nil {
-		return Report{}, fmt.Errorf("scan repository test files: %w", err)
+		return Report{}, fmt.Errorf("scan repository files: %w", err)
+	}
+
+	return analyzePaths(absolute, "local", "", paths), nil
+}
+
+func analyzePaths(target, source, defaultBranch string, paths []string) Report {
+	files := make(map[string]struct{}, len(paths))
+	for _, path := range paths {
+		clean := strings.TrimPrefix(filepath.ToSlash(path), "./")
+		files[strings.ToLower(clean)] = struct{}{}
 	}
 
 	checks := []Check{
-		fileCheck(absolute, "readme", "Documentation", "A README explains what the project does and how to use it.", []string{"README", "README.md", "README.rst", "README.txt"}, "low", "README.md"),
-		fileCheck(absolute, "license", "Licensing", "A license file explains how others may use and distribute the project.", []string{"LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"}, "high", "LICENSE"),
-		fileCheck(absolute, "contributing", "Community", "Contribution guidelines explain how to propose and submit changes.", []string{"CONTRIBUTING.md", "CONTRIBUTING"}, "medium", "CONTRIBUTING.md"),
-		fileCheck(absolute, "code-of-conduct", "Community", "A code of conduct sets expectations for community participation.", []string{"CODE_OF_CONDUCT.md", "CODE_OF_CONDUCT"}, "low", "CODE_OF_CONDUCT.md"),
-		fileCheck(absolute, "security-policy", "Security", "A security policy tells users how to report vulnerabilities.", []string{"SECURITY.md", filepath.Join(".github", "SECURITY.md")}, "high", "SECURITY.md"),
-		fileCheck(absolute, "gitignore", "Development", "A .gitignore keeps common generated and local files out of version control.", []string{".gitignore"}, "low", ".gitignore"),
+		pathCheck(files, "readme", "Documentation", "A README explains what the project does and how to use it.", []string{"README", "README.md", "README.rst", "README.txt"}, "low", "README.md"),
+		pathCheck(files, "license", "Licensing", "A license file explains how others may use and distribute the project.", []string{"LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"}, "high", "LICENSE"),
+		pathCheck(files, "contributing", "Community", "Contribution guidelines explain how to propose and submit changes.", []string{"CONTRIBUTING.md", "CONTRIBUTING"}, "medium", "CONTRIBUTING.md"),
+		pathCheck(files, "code-of-conduct", "Community", "A code of conduct sets expectations for community participation.", []string{"CODE_OF_CONDUCT.md", "CODE_OF_CONDUCT"}, "low", "CODE_OF_CONDUCT.md"),
+		pathCheck(files, "security-policy", "Security", "A security policy tells users how to report vulnerabilities.", []string{"SECURITY.md", ".github/SECURITY.md"}, "high", "SECURITY.md"),
+		pathCheck(files, "gitignore", "Development", "A .gitignore keeps common generated and local files out of version control.", []string{".gitignore"}, "low", ".gitignore"),
 		{
 			ID:          "ci-workflow",
 			Category:    "Automation",
 			Description: "A GitHub Actions workflow can run repeatable checks automatically.",
-			Passed:      hasWorkflow(absolute),
+			Passed:      hasWorkflowPath(files),
 			Severity:    "medium",
-			Path:        filepath.Join(".github", "workflows"),
+			Path:        ".github/workflows",
 		},
 		{
 			ID:          "tests",
 			Category:    "Quality",
 			Description: "Test files provide a repeatable way to verify expected behavior.",
-			Passed:      testFiles,
+			Passed:      hasTestPaths(files),
 			Severity:    "medium",
 			Path:        "tests/ or language-specific test files",
 		},
@@ -83,18 +113,20 @@ func Analyze(target string) (Report, error) {
 	}
 
 	return Report{
-		Target: absolute,
-		Score:  passed * 100 / len(checks),
-		Passed: passed,
-		Total:  len(checks),
-		Checks: checks,
-	}, nil
+		Target:        target,
+		Source:        source,
+		DefaultBranch: defaultBranch,
+		Score:         passed * 100 / len(checks),
+		Passed:        passed,
+		Total:         len(checks),
+		Checks:        checks,
+	}
 }
 
-func fileCheck(root, id, category, description string, candidates []string, severity, suggestedPath string) Check {
+func pathCheck(files map[string]struct{}, id, category, description string, candidates []string, severity, suggestedPath string) Check {
 	passed := false
 	for _, candidate := range candidates {
-		if info, err := os.Stat(filepath.Join(root, candidate)); err == nil && info.Mode().IsRegular() {
+		if _, ok := files[strings.ToLower(filepath.ToSlash(candidate))]; ok {
 			passed = true
 			break
 		}
@@ -109,17 +141,13 @@ func fileCheck(root, id, category, description string, candidates []string, seve
 	}
 }
 
-func hasWorkflow(root string) bool {
-	workflowDir := filepath.Join(root, ".github", "workflows")
-	entries, err := os.ReadDir(workflowDir)
-	if err != nil {
-		return false
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
+func hasWorkflowPath(files map[string]struct{}) bool {
+	const prefix = ".github/workflows/"
+	for path := range files {
+		if !strings.HasPrefix(path, prefix) {
 			continue
 		}
-		ext := strings.ToLower(filepath.Ext(entry.Name()))
+		ext := strings.ToLower(filepath.Ext(path))
 		if ext == ".yml" || ext == ".yaml" {
 			return true
 		}
@@ -127,35 +155,13 @@ func hasWorkflow(root string) bool {
 	return false
 }
 
-func hasTestFiles(root string) (bool, error) {
-	found := false
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+func hasTestPaths(files map[string]struct{}) bool {
+	for path := range files {
+		if looksLikeTestFile(filepath.Base(path)) || isInsideTestDirectory(path) {
+			return true
 		}
-		if entry.IsDir() {
-			name := entry.Name()
-			if path != root && (name == ".git" || name == "vendor" || name == "node_modules") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		relative, err := filepath.Rel(root, path)
-		if err == nil && isInsideTestDirectory(relative) {
-			found = true
-			return fs.SkipAll
-		}
-		if looksLikeTestFile(entry.Name()) {
-			found = true
-			return fs.SkipAll
-		}
-		return nil
-	})
-	if err != nil && err != fs.SkipAll {
-		return false, err
 	}
-	return found, nil
+	return false
 }
 
 func looksLikeTestFile(name string) bool {
@@ -176,8 +182,8 @@ func looksLikeTestFile(name string) bool {
 	}
 }
 
-func isInsideTestDirectory(relativePath string) bool {
-	for _, part := range strings.Split(filepath.ToSlash(relativePath), "/") {
+func isInsideTestDirectory(path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
 		if part == "tests" || part == "__tests__" {
 			return true
 		}

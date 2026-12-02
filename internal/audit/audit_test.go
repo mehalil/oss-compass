@@ -19,6 +19,9 @@ func TestAnalyzeEmptyRepository(t *testing.T) {
 	if report.Passed != 0 || report.Score != 0 {
 		t.Fatalf("empty repository report = passed %d, score %d; want 0 and 0", report.Passed, report.Score)
 	}
+	if report.Source != "local" {
+		t.Fatalf("source = %q, want local", report.Source)
+	}
 }
 
 func TestAnalyzeCompleteChecklist(t *testing.T) {
@@ -79,33 +82,17 @@ func TestLooksLikeTestFile(t *testing.T) {
 }
 
 func TestEmptyTestsDirectoryDoesNotPass(t *testing.T) {
-	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "tests"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	found, err := hasTestFiles(root)
-	if err != nil {
-		t.Fatalf("hasTestFiles() error = %v", err)
-	}
+	found := hasTestPaths(map[string]struct{}{})
 	if found {
-		t.Fatal("empty tests directory should not count as a test suite")
+		t.Fatal("an empty test path set should not count as a test suite")
 	}
 }
 
 func TestFilesUnderTestsDirectoryPass(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "tests", "smoke", "example.txt")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
+	files := map[string]struct{}{
+		"tests/smoke/example.txt": {},
 	}
-	if err := os.WriteFile(path, []byte("test fixture\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	found, err := hasTestFiles(root)
-	if err != nil {
-		t.Fatalf("hasTestFiles() error = %v", err)
-	}
-	if !found {
+	if !hasTestPaths(files) {
 		t.Fatal("files under tests directory should be detected")
 	}
 }
