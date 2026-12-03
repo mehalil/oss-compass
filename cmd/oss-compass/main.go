@@ -25,7 +25,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	format := flags.String("format", "text", "output format: text or json")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: oss-compass [--format text|json] [repository-path|github-url]")
-		fmt.Fprintln(stderr, "Inspect a local directory or a public GitHub repository.")
+		fmt.Fprintln(stderr, "Inspect repository practices and declared dependencies in a local directory or public GitHub repository.")
 		flags.PrintDefaults()
 	}
 
@@ -85,8 +85,24 @@ func printText(w io.Writer, report audit.Report) {
 		}
 	}
 
-	fmt.Fprintln(w, "\nNote: This is a file-presence checklist, not a security certification or an assessment of content quality.")
+	fmt.Fprintf(w, "\nDependency inventory: %d declarations across %d manifest(s)\n", report.Dependencies.Total, len(report.Dependencies.Manifests))
+	if len(report.Dependencies.Manifests) > 0 {
+		fmt.Fprintf(w, "Manifests: %s\n", strings.Join(report.Dependencies.Manifests, ", "))
+	}
+	if len(report.Dependencies.Items) == 0 {
+		fmt.Fprintln(w, "No supported dependency declarations found.")
+	} else {
+		for _, dependency := range report.Dependencies.Items {
+			fmt.Fprintf(w, "[%s/%s] %s %s (%s)\n", dependency.Ecosystem, dependency.Scope, dependency.Name, dependency.Requirement, dependency.Manifest)
+		}
+	}
+	for _, warning := range report.Dependencies.Warnings {
+		fmt.Fprintf(w, "Warning: %s\n", warning)
+	}
+
+	fmt.Fprintln(w, "\nNote: Repository completeness is a file-presence checklist, not a security certification or an assessment of content quality.")
+	fmt.Fprintln(w, "Dependency inventory reports declared constraints only; it does not resolve versions, check latest releases, or identify vulnerabilities.")
 	if report.Source == "github" {
-		fmt.Fprintln(w, "Remote analysis reads public repository metadata and its file tree; it does not download or execute repository files.")
+		fmt.Fprintln(w, "Remote analysis reads public repository metadata, its file tree, and supported dependency manifests; it does not clone or execute repository code.")
 	}
 }

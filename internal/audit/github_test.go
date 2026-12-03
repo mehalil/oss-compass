@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -43,6 +44,8 @@ func TestParseGitHubRepositoryURL(t *testing.T) {
 }
 
 func TestAnalyzeGitHubSuccess(t *testing.T) {
+	goMod := "module example.com/widget\n\nrequire github.com/google/uuid v1.6.0\n"
+	encodedGoMod := base64.StdEncoding.EncodeToString([]byte(goMod))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("User-Agent") != githubRequestAgent {
 			t.Errorf("User-Agent = %q, want %q", r.Header.Get("User-Agent"), githubRequestAgent)
@@ -67,8 +70,11 @@ func TestAnalyzeGitHubSuccess(t *testing.T) {
 				{"path":".gitignore","type":"blob"},
 				{"path":".github/workflows/ci.yml","type":"blob"},
 				{"path":"internal/audit/audit_test.go","type":"blob"},
+				{"path":"go.mod","type":"blob","sha":"go-mod-sha","size":`+fmt.Sprint(len(goMod))+`},
 				{"path":"internal","type":"tree"}
 			]}`)
+		case "/repos/acme/widget/git/blobs/go-mod-sha":
+			fmt.Fprintf(w, `{"size":%d,"encoding":"base64","content":%q}`, len(goMod), encodedGoMod)
 		default:
 			http.NotFound(w, r)
 		}
@@ -84,6 +90,9 @@ func TestAnalyzeGitHubSuccess(t *testing.T) {
 	}
 	if report.Score != 100 || report.Passed != 8 || report.Total != 8 {
 		t.Fatalf("report = %d%% (%d/%d), want 100%% (8/8)", report.Score, report.Passed, report.Total)
+	}
+	if report.Dependencies.Total != 1 || report.Dependencies.Items[0].Name != "github.com/google/uuid" {
+		t.Fatalf("remote dependency report = %#v, want one Go dependency", report.Dependencies)
 	}
 }
 
@@ -120,5 +129,19 @@ func TestIsGitHubURL(t *testing.T) {
 	}
 	if IsGitHubURL("https://example.com/octocat/hello-world") {
 		t.Fatal("IsGitHubURL() = true for non-GitHub host, want false")
+	}
+}
+
+func TestDecodeGitHubBlobRejectsInvalidBase64(t *testing.T) {
+	_, err := decodeGitHubBlob(githubBlobResponse{Encoding: "base64", Content: "%%%"})
+	if err == nil || !strings.Contains(err.Error(), "invalid base64") {
+		t.Fatalf("error = %v, want invalid base64 error", err)
+	}
+}
+
+func TestDecodeGitHubBlobRejectsOversizedManifest(t *testing.T) {
+	_, err := decodeGitHubBlob(githubBlobResponse{Size: maxDependencyManifestSize + 1, Encoding: "base64"})
+	if err == nil || !strings.Contains(err.Error(), "1 MiB") {
+		t.Fatalf("error = %v, want manifest size error", err)
 	}
 }

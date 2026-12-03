@@ -20,16 +20,18 @@ type Check struct {
 	Path        string `json:"path"`
 }
 
-// Report contains the results of an inspection. Score measures checklist
-// completeness only; it is not a security or quality score.
+// Report contains repository health checks and a dependency declaration
+// inventory. Score measures checklist completeness only; it is not a security
+// or quality score.
 type Report struct {
-	Target        string  `json:"target"`
-	Source        string  `json:"source"`
-	DefaultBranch string  `json:"default_branch,omitempty"`
-	Score         int     `json:"score"`
-	Passed        int     `json:"passed"`
-	Total         int     `json:"total"`
-	Checks        []Check `json:"checks"`
+	Target        string           `json:"target"`
+	Source        string           `json:"source"`
+	DefaultBranch string           `json:"default_branch,omitempty"`
+	Score         int              `json:"score"`
+	Passed        int              `json:"passed"`
+	Total         int              `json:"total"`
+	Checks        []Check          `json:"checks"`
+	Dependencies  DependencyReport `json:"dependencies"`
 }
 
 // Analyze inspects a local directory without modifying it or executing code.
@@ -70,7 +72,11 @@ func Analyze(target string) (Report, error) {
 		return Report{}, fmt.Errorf("scan repository files: %w", err)
 	}
 
-	return analyzePaths(absolute, "local", "", paths), nil
+	report := analyzePaths(absolute, "local", "", paths)
+	manifests, warnings := readLocalDependencyManifests(absolute, paths)
+	report.Dependencies = analyzeDependencyContents(manifests)
+	report.Dependencies.Warnings = append(report.Dependencies.Warnings, warnings...)
+	return report, nil
 }
 
 func analyzePaths(target, source, defaultBranch string, paths []string) Report {
@@ -120,6 +126,11 @@ func analyzePaths(target, source, defaultBranch string, paths []string) Report {
 		Passed:        passed,
 		Total:         len(checks),
 		Checks:        checks,
+		Dependencies: DependencyReport{
+			Manifests: make([]string, 0),
+			Items:     make([]Dependency, 0),
+			Warnings:  make([]string, 0),
+		},
 	}
 }
 

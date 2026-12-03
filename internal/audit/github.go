@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +17,7 @@ const (
 	githubAPIBase      = "https://api.github.com"
 	githubAPIVersion   = "2026-03-10"
 	maxGitHubResponse  = 8 << 20 // GitHub documents a 7 MB recursive-tree response limit.
-	githubRequestAgent = "oss-compass/0.2"
+	githubRequestAgent = "oss-compass/0.3"
 )
 
 type githubRepository struct {
@@ -26,14 +27,24 @@ type githubRepository struct {
 }
 
 type githubTreeResponse struct {
-	Truncated bool `json:"truncated"`
-	Tree      []struct {
-		Path string `json:"path"`
-		Type string `json:"type"`
-	} `json:"tree"`
+	Truncated bool              `json:"truncated"`
+	Tree      []githubTreeEntry `json:"tree"`
 }
 
-// IsGitHubURL reports whether target is an HTTPS URL on github.com. Full URL
+type githubTreeEntry struct {
+	Path string `json:"path"`
+	Type string `json:"type"`
+	SHA  string `json:"sha"`
+	Size int64  `json:"size"`
+}
+
+type githubBlobResponse struct {
+	Size     int64  `json:"size"`
+	Encoding string `json:"encoding"`
+	Content  string `json:"content"`
+}
+
+// IsGitHubURL reports whether target is a URL on github.com. Full URL
 // validation is performed by AnalyzeGitHub.
 func IsGitHubURL(target string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(target))
@@ -41,7 +52,7 @@ func IsGitHubURL(target string) bool {
 }
 
 // AnalyzeGitHub inspects a public GitHub repository using read-only REST API
-// requests. It does not clone the repository or download file contents.
+// requests. It does not clone the repository or execute repository code.
 func AnalyzeGitHub(target string) (Report, error) {
 	return analyzeGitHubWithClient(target, &http.Client{Timeout: 20 * time.Second}, githubAPIBase)
 }
@@ -75,17 +86,63 @@ func analyzeGitHubWithClient(target string, client *http.Client, apiBase string)
 	}
 
 	paths := make([]string, 0, len(tree.Tree))
+	manifestContents := make(map[string][]byte)
+	manifestWarnings := make([]string, 0)
 	for _, entry := range tree.Tree {
-		if entry.Type == "blob" {
-			paths = append(paths, entry.Path)
+		if entry.Type != "blob" {
+			continue
 		}
+		paths = append(paths, entry.Path)
+		if !isDependencyManifestPath(entry.Path) {
+			continue
+		}
+		if entry.Size > maxDependencyManifestSize {
+			manifestWarnings = append(manifestWarnings, fmt.Sprintf("%s: skipped because it exceeds the 1 MiB manifest limit", entry.Path))
+			continue
+		}
+		if entry.SHA == "" {
+			manifestWarnings = append(manifestWarnings, fmt.Sprintf("%s: GitHub did not provide a blob identifier; manifest was skipped", entry.Path))
+			continue
+		}
+		var blob githubBlobResponse
+		blobURL := apiBase + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repository) + "/git/blobs/" + url.PathEscape(entry.SHA)
+		if err := getGitHubJSON(client, blobURL, &blob); err != nil {
+			return Report{}, fmt.Errorf("read dependency manifest %s: %w", entry.Path, err)
+		}
+		data, err := decodeGitHubBlob(blob)
+		if err != nil {
+			manifestWarnings = append(manifestWarnings, fmt.Sprintf("%s: %v", entry.Path, err))
+			continue
+		}
+		manifestContents[entry.Path] = data
 	}
 
 	canonicalURL := strings.TrimSpace(repo.HTMLURL)
 	if canonicalURL == "" {
 		canonicalURL = "https://github.com/" + owner + "/" + repository
 	}
-	return analyzePaths(canonicalURL, "github", repo.DefaultBranch, paths), nil
+	report := analyzePaths(canonicalURL, "github", repo.DefaultBranch, paths)
+	report.Dependencies = analyzeDependencyContents(manifestContents)
+	report.Dependencies.Warnings = append(report.Dependencies.Warnings, manifestWarnings...)
+	return report, nil
+}
+
+func decodeGitHubBlob(blob githubBlobResponse) ([]byte, error) {
+	if blob.Size > maxDependencyManifestSize {
+		return nil, errors.New("manifest exceeds the 1 MiB size limit")
+	}
+	if !strings.EqualFold(blob.Encoding, "base64") {
+		return nil, fmt.Errorf("unsupported GitHub blob encoding %q", blob.Encoding)
+	}
+	encoded := strings.Join(strings.Fields(blob.Content), "")
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, errors.New("GitHub returned invalid base64 content")
+	}
+	if len(data) > maxDependencyManifestSize {
+		return nil, errors.New("decoded manifest exceeds the 1 MiB size limit")
+	}
+	return data, nil
 }
 
 func parseGitHubRepositoryURL(target string) (string, string, error) {
