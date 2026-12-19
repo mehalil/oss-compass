@@ -17,7 +17,7 @@ const (
 	githubAPIBase      = "https://api.github.com"
 	githubAPIVersion   = "2026-03-10"
 	maxGitHubResponse  = 8 << 20 // GitHub documents a 7 MB recursive-tree response limit.
-	githubRequestAgent = "oss-compass/0.3"
+	githubRequestAgent = "oss-compass/0.4"
 )
 
 type githubRepository struct {
@@ -124,6 +124,7 @@ func analyzeGitHubWithClient(target string, client *http.Client, apiBase string)
 	report := analyzePaths(canonicalURL, "github", repo.DefaultBranch, paths)
 	report.Dependencies = analyzeDependencyContents(manifestContents)
 	report.Dependencies.Warnings = append(report.Dependencies.Warnings, manifestWarnings...)
+	report.Vulnerabilities = scanVulnerabilities(report.Dependencies)
 	return report, nil
 }
 

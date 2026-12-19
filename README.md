@@ -70,14 +70,52 @@ OSS Compass inventories declarations from these root-level manifests:
 | --- | --- | --- |
 | Go | `go.mod` | `require` entries and `// indirect` annotations |
 | npm | `package.json` | `dependencies`, `devDependencies`, `optionalDependencies`, and `peerDependencies` |
-| Python | `requirements*.txt` | Basic package names and PEP 440 comparison constraints; environment markers are omitted from the displayed requirement |
+| Python | `requirements*.txt` | Basic package names and supported PEP 440 comparison constraints; environment markers are omitted from the displayed requirement |
 | Python | `pyproject.toml` | PEP 621 `[project].dependencies` and `[project.optional-dependencies]` string arrays |
 
 Example output includes the ecosystem, scope, package/module name, declared requirement, and source manifest. The total counts declarations, not unique packages. A package declared in more than one manifest or scope can appear more than once.
 
-Unsupported requirement lines are skipped with a warning. In particular, pip includes/options, editable installs, and direct references are not resolved. Direct references are not echoed into reports because they may contain private URLs or credentials. Poetry-specific `pyproject.toml` tables, lockfiles, nested workspace manifests, and transitive dependency graphs are not analyzed in this release.
+Unsupported requirement lines are skipped with a warning. In particular, pip includes/options, editable installs, and direct references are not resolved. Direct references are not echoed into reports because they may contain private URLs or credentials. Poetry-specific `pyproject.toml` tables, lockfiles, nested workspace manifests, and transitive dependency graphs are not analyzed.
 
-**Important:** This is a declaration inventory, not a dependency security scanner. OSS Compass does not query registries for newer versions, resolve dependency trees, verify installed versions, or identify known vulnerabilities. A version constraint such as `^1.2.0` or `>=2.0` is reported as written; it is not interpreted as the version currently installed.
+## Vulnerability scanning
+
+OSS Compass can query the [Open Source Vulnerabilities (OSV) database](https://osv.dev/) for supported exact dependency versions.
+
+Supported ecosystem mappings:
+
+| Dependency ecosystem | OSV ecosystem |
+| --- | --- |
+| Go | `Go` |
+| npm | `npm` |
+| Python | `PyPI` |
+
+Only requirements recognized as exact versions are eligible. Version ranges, wildcard requirements, unsupported formats, and declarations without a usable exact version are skipped. Python version recognition supports a conservative subset of PEP 440; it is not a complete PEP 440 implementation.
+
+The vulnerability report contains a scan status, the number of processed version queries, skipped declarations, findings, and warnings. Findings can include advisory IDs, aliases, summaries, affected package information, severity data, and fixed-version metadata supplied by OSV.
+
+Fixed-version metadata is collected from matching OSV package records. When an advisory contains multiple affected version ranges, the report may include fixed versions from more than one range. These values are advisory metadata, not guaranteed upgrade recommendations for the exact queried version.
+
+Vulnerability scan statuses:
+
+| Status | Meaning |
+| --- | --- |
+| `complete` | All eligible version queries were processed without a reported scan error |
+| `partial` | Some queries or advisory details could not be processed, or the scan encountered an incomplete response |
+| `not_scanned` | No eligible exact dependency versions were available; OSV was not queried |
+
+OSV API failures do not invalidate the repository checklist or dependency inventory. They are reported as vulnerability scan warnings and may result in `partial` status.
+
+**Important limitations:**
+
+- The scanner checks declared exact versions, not necessarily the versions installed in an environment.
+- Lockfiles are not read and installed dependency versions are not verified.
+- Transitive dependencies are not resolved or scanned.
+- Version ranges are not expanded into candidate versions.
+- Unsupported version formats may be skipped.
+- OSV pagination is followed using API page tokens, with a safety limit of 100 page requests per dependency batch. If the limit is reached, remaining pages are not queried and the scan is marked partial.
+- A `complete` scan does not prove that the entire repository or dependency tree is free of vulnerabilities.
+
+This feature is an advisory lookup for eligible declarations, not a comprehensive software composition analysis (SCA) solution or a security certification.
 
 ## GitHub API behavior and limits
 
@@ -104,7 +142,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
 
 ## Current scope and limitations
 
-OSS Compass is an early-stage checklist and dependency inventory tool. It does not parse license identifiers, assess dependency risk, inspect workflow contents, run tests in the target repository, assess vulnerability exposure, or authenticate to private repositories. Remote checks only inspect paths and supported manifests in the default branch's Git tree.
+OSS Compass provides a repository file-presence checklist, dependency declaration inventory, and OSV-based vulnerability lookup for supported exact dependency versions. It does not assess code quality, validate the content or effectiveness of repository policies, execute target repository tests, inspect workflow contents, resolve lockfiles or transitive dependencies, verify installed package versions, or comprehensively assess vulnerability exposure.
+
+Remote checks inspect the default branch of public GitHub repositories. Private repositories and GitHub Enterprise hosts are not supported.
 
 ## License
 

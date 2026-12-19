@@ -100,8 +100,48 @@ func printText(w io.Writer, report audit.Report) {
 		fmt.Fprintf(w, "Warning: %s\n", warning)
 	}
 
+	fmt.Fprintf(w, "\nVulnerability scan: %s (%d scanned, %d skipped)\n",
+		report.Vulnerabilities.Status,
+		report.Vulnerabilities.Scanned,
+		report.Vulnerabilities.Skipped,
+	)
+
+	if len(report.Vulnerabilities.Findings) == 0 {
+		switch report.Vulnerabilities.Status {
+		case "not_scanned":
+			fmt.Fprintln(w, "No eligible exact dependency versions were available; OSV was not queried.")
+		case "partial":
+			fmt.Fprintln(w, "No findings returned for the successfully scanned declarations; scan incomplete.")
+		default:
+			fmt.Fprintln(w, "No vulnerabilities reported by OSV for the scanned declarations.")
+		}
+	} else {
+		for _, finding := range report.Vulnerabilities.Findings {
+			fmt.Fprintf(w, "[%s] %s %s %s\n",
+				finding.Ecosystem,
+				finding.Package,
+				finding.Version,
+				finding.ID,
+			)
+			if finding.Summary != "" {
+				fmt.Fprintf(w, "       Summary: %s\n", finding.Summary)
+			}
+			for _, severity := range finding.Severity {
+				fmt.Fprintf(w, "       Severity: %s %s\n", severity.Type, severity.Score)
+			}
+			if len(finding.FixedVersions) > 0 {
+				fmt.Fprintf(w, "       Fixed versions: %s\n", strings.Join(finding.FixedVersions, ", "))
+			}
+		}
+	}
+
+	for _, warning := range report.Vulnerabilities.Warnings {
+		fmt.Fprintf(w, "Vulnerability warning: %s\n", warning)
+	}
+
 	fmt.Fprintln(w, "\nNote: Repository completeness is a file-presence checklist, not a security certification or an assessment of content quality.")
-	fmt.Fprintln(w, "Dependency inventory reports declared constraints only; it does not resolve versions, check latest releases, or identify vulnerabilities.")
+	fmt.Fprintln(w, "Dependency inventory reports declared constraints. Vulnerability checks query OSV using supported exact versions only; version ranges, transitive dependencies, and unsupported declarations are not fully scanned.")
+
 	if report.Source == "github" {
 		fmt.Fprintln(w, "Remote analysis reads public repository metadata, its file tree, and supported dependency manifests; it does not clone or execute repository code.")
 	}

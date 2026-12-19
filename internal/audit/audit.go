@@ -24,14 +24,15 @@ type Check struct {
 // inventory. Score measures checklist completeness only; it is not a security
 // or quality score.
 type Report struct {
-	Target        string           `json:"target"`
-	Source        string           `json:"source"`
-	DefaultBranch string           `json:"default_branch,omitempty"`
-	Score         int              `json:"score"`
-	Passed        int              `json:"passed"`
-	Total         int              `json:"total"`
-	Checks        []Check          `json:"checks"`
-	Dependencies  DependencyReport `json:"dependencies"`
+	Target          string              `json:"target"`
+	Source          string              `json:"source"`
+	DefaultBranch   string              `json:"default_branch,omitempty"`
+	Score           int                 `json:"score"`
+	Passed          int                 `json:"passed"`
+	Total           int                 `json:"total"`
+	Checks          []Check             `json:"checks"`
+	Dependencies    DependencyReport    `json:"dependencies"`
+	Vulnerabilities VulnerabilityReport `json:"vulnerabilities"`
 }
 
 // Analyze inspects a local directory without modifying it or executing code.
@@ -76,6 +77,7 @@ func Analyze(target string) (Report, error) {
 	manifests, warnings := readLocalDependencyManifests(absolute, paths)
 	report.Dependencies = analyzeDependencyContents(manifests)
 	report.Dependencies.Warnings = append(report.Dependencies.Warnings, warnings...)
+	report.Vulnerabilities = scanVulnerabilities(report.Dependencies)
 	return report, nil
 }
 
